@@ -13,7 +13,7 @@ use crate::inputs::{Inputs, StoredInputs};
 use crate::sources::Sources;
 use antt::{Interface, StoredInterface};
 use base::{IdVec, Name};
-use cli::arguments::{Arguments, name_and_path};
+use cli::arguments::{Arguments, Target, name_and_path};
 use cli::disk::Summed;
 use cli::header::{self, Kind};
 use cli::steps::{open_summed, whole_crate};
@@ -535,6 +535,7 @@ pub fn verdict(arguments: &Arguments<'_>, pool: &Pool) -> Result<(), String>
     let config = arguments.runtime();
     if !arguments.writes_mir {
         note_space(config)?;
+        note_target(arguments.target)?;
     }
 
     list_axioms(arguments.output, &described)?;
@@ -594,6 +595,7 @@ pub fn conditional_verdict(arguments: &Arguments<'_>, pool: &Pool) -> Result<(),
         .map_err(without_sources)?;
     note_limits(verdict.limits())?;
     note_space(arguments.runtime())?;
+    note_target(arguments.target)?;
     crate::hosted::write_executable(arguments, &verdict, ids, &described, pool)
 }
 
@@ -652,6 +654,20 @@ fn note_space(config: RuntimeConfig) -> Result<(), String> {
         "this verdict is for `--stack-size {} --table-space {}`, and the program may abort where it needs more",
         config.stack_size(),
         config.table_space()
+    ))
+}
+
+/// Only the x86-64 backend is proved. Nothing relates ARM64 machine code to the MIR that was checked.
+#[never_panics]
+#[unconfined]
+fn note_target(target: Target) -> Result<(), String> {
+    let trusted = match target {
+        Target::X86_64Linux => return Ok(()),
+        Target::Arm64Macos => "the ARM64 code generator, its macOS runtime and libSystem",
+        Target::Arm64Linux => "the ARM64 code generator and its Linux runtime",
+    };
+    disk::note(&format!(
+        "this verdict is about the program's MIR, and no theorem covers the executable: {trusted} are trusted, not proved"
     ))
 }
 

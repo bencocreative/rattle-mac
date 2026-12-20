@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import time
+import tomllib
 from pathlib import Path
 
 MACOS_DIR = Path(__file__).resolve().parent
@@ -149,6 +150,12 @@ def compile_graph(
     return crates
 
 
+def pinned_packages(lock: Path) -> set[tuple[str, str, str, str]]:
+    """The name, version, source and checksum of each package that a lock file takes from outside the repository."""
+    packages = tomllib.loads(lock.read_text(encoding="utf-8"))["package"]
+    return {(p["name"], p["version"], p["source"], p.get("checksum", "")) for p in packages if "source" in p}
+
+
 def build_facade_dylib(shims_file: Path, out_dylib: Path) -> None:
     """Build native Apple Silicon `libantt_facade.dylib` exporting all `rattle_shim_*` symbols."""
     ws = REPO_DIR / "build" / "macos-facade-dylib"
@@ -167,7 +174,8 @@ def build_facade_dylib(shims_file: Path, out_dylib: Path) -> None:
         facade_src_link.unlink()
     facade_src_link.symlink_to(RATTLE_DIR / "compiler" / "antt-facade" / "src")
 
-    # Copy Cargo.lock from antt so Cargo stays 100% offline with exact pinned crates
+    # Start from antt's Cargo.lock, which pins every crate from outside. The two packages of this
+    # workspace are added to it below.
     shutil.copy2(REPO_DIR / "antt" / "Cargo.lock", ws / "Cargo.lock")
     shutil.copy2(shims_file, ws / "antt.shims")
 
@@ -233,6 +241,15 @@ pub mod shims;
 
     target_dir = REPO_DIR / "build" / "cargo-macos-facade"
     print(f"[facade] building native Apple Silicon libantt_facade.dylib...", flush=True)
+    res = subprocess.run(
+        ["cargo", "update", "--workspace", "--manifest-path", str(ws / "Cargo.toml")],
+        cwd=REPO_DIR / "antt", capture_output=True, text=True,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(f"cargo couldn't lock libantt_facade.dylib's workspace:\n{res.stdout}\n{res.stderr}")
+    strays = pinned_packages(ws / "Cargo.lock") - pinned_packages(REPO_DIR / "antt" / "Cargo.lock")
+    if strays:
+        raise RuntimeError(f"libantt_facade.dylib would use crates that antt's Cargo.lock doesn't pin: {sorted(strays)}")
     cmd = [
         "cargo",
         "build",

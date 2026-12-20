@@ -23,7 +23,10 @@ def run(script, *args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1)
-    jobs = parser.parse_args().jobs
+    parser.add_argument("--rebuild-library", action="store_true",
+                        help="build libantt_facade.dylib, which checks the proofs, from antt's source instead of keeping the installed one")
+    arguments = parser.parse_args()
+    jobs = arguments.jobs
     if jobs <= 0 or platform.system() != "Darwin" or platform.machine() != "arm64":
         sys.exit("Use a positive job count and a native Apple Silicon shell.")
     compiler = BUILD / "rattle"
@@ -38,14 +41,20 @@ def main():
         for stage in (1, 2, 3):
             print(f"Building stage {stage} with {compiler}", flush=True)
             prev = compiler
-            compiler, _ = build_rattle.build_rattle_stage(
-                prev, Path(tmp) / str(stage), jobs=jobs, dylib_source=library)
+            from_source = arguments.rebuild_library and stage == 1
+            compiler, built = build_rattle.build_rattle_stage(
+                prev, Path(tmp) / str(stage), jobs=jobs, dylib_source=None if from_source else library)
+            if from_source:
+                library = built
             sp.run(["codesign", "--verify", compiler], check=True)
             run("check_native.py", compiler)
         if not filecmp.cmp(prev, compiler, shallow=False):
             sys.exit("The two self-hosted builds differ. Keeping the current compiler.")
         print("Self-hosted builds match", build_rattle.sha256_file(compiler), flush=True)
         prepare_std.prepare(compiler, BUILD / "arm64-library")
+        if arguments.rebuild_library:
+            print("Library from source", build_rattle.sha256_file(library), flush=True)
+            os.replace(library, BUILD / "libantt_facade.dylib")
         os.replace(compiler, BUILD / "rattle")
     print(BUILD / "rattle")
 

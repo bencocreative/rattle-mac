@@ -34,7 +34,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # The AnTT library comes from the release too, so this does not test changes to its Rust code.
+      # Only the first stage uses the release's AnTT library. The rebuild below makes it from source.
       - name: Download the bootstrap compiler
         env:
           TAG: v0.1.3-arm64-macos
@@ -59,7 +59,7 @@ jobs:
         run: cargo build --release --locked --bin antt
 
       - name: Rebuild the compiler until it reproduces itself
-        run: python3 -B rattle/bootstrap/macos/rebuild_local.py
+        run: python3 -B rattle/bootstrap/macos/rebuild_local.py --rebuild-library
 
       - name: Self-test
         run: ./rattle/bootstrap/macos/rattle-macos self-test

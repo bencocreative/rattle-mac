@@ -148,7 +148,7 @@ def cmd_build(args: argparse.Namespace) -> None:
     subprocess.run(cmd, cwd=RATTLE_DIR, check=True)
 
 
-def cmd_prove(args: argparse.Namespace) -> None:
+def cmd_prove(args: argparse.Namespace, capture: bool = False) -> subprocess.CompletedProcess:
     cmd = [
         sys.executable,
         str(MACOS_DIR / "prove_macos.py"),
@@ -166,7 +166,7 @@ def cmd_prove(args: argparse.Namespace) -> None:
     for p in args.proof:
         cmd += ["--proof", p]
     cmd += [str(Path(args.input).resolve()), str(Path(args.output).resolve())]
-    subprocess.run(cmd, check=True)
+    return subprocess.run(cmd, check=True, capture_output=capture, text=True)
 
 
 def cmd_selfhost(args: argparse.Namespace) -> None:
@@ -275,18 +275,20 @@ def cmd_selftest(_args: argparse.Namespace) -> None:
     demo_pf = MACOS_DIR / "tests/proved_demo/proofs.antt"
     with tempfile.TemporaryDirectory(prefix="rattle-prove-selftest-") as tmp:
         proved_bin = Path(tmp) / "proved_demo"
-        cmd_prove(argparse.Namespace(
+        proved = cmd_prove(argparse.Namespace(
             input=str(demo_rt),
             output=str(proved_bin),
             proof=[f"Lib.antt={demo_pf}"],
             target="arm64-macos",
             crate_name="proved_demo",
             jobs=8,
-        ))
+        ), capture=True)
+        said = proved.stdout + proved.stderr
+        assert "no theorem covers the executable" in said, f"the verdict hid its trusted backend: {said!r}"
         subprocess.run(["codesign", "-v", "-v", str(proved_bin)], check=True)
         res3 = subprocess.run([str(proved_bin)], capture_output=True)
         assert res3.returncode == 42, f"expected 42, got {res3.returncode}"
-        print("  [PASS] formally proved native Mach-O: exit=42")
+        print("  [PASS] native Mach-O from proved MIR, whose verdict names the trusted backend: exit=42")
 
     print("4/4 Verifying Stage 0 RattleMacOS formal proofs in AnTT...")
     # Release tarballs ship only `rattle` and `libantt_facade.dylib`; standalone `antt` needs a Cargo build.
@@ -326,7 +328,7 @@ def main() -> None:
     pp.add_argument("--cpu", choices=["armv8.0-a", "armv8.1-lse"], default=None, help="ARM64 atomic ISA profile (default: armv8.0-a on Linux, armv8.1-lse on macOS)")
     pp.add_argument("--crate-name", default=None)
     pp.add_argument("-j", "--jobs", type=int, default=8)
-    pp.set_defaults(func=cmd_prove)
+    pp.set_defaults(func=lambda args: cmd_prove(args) and None)
 
     psh = sub.add_parser("self-host", help="Rebuild Stage 3 and Stage 4 and verify byte-for-byte fixed point")
     psh.add_argument("-j", "--jobs", type=int, default=8)
